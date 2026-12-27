@@ -184,24 +184,39 @@ html, body { width: 100%; height: 100%; position: fixed; inset: 0; overflow: hid
   document.addEventListener('dblclick', stop);
   document.addEventListener('touchmove', stop, { passive: false });
   // 瀏覽器常禁止自動出聲。標題音樂在畫面準備好時就 play()；這裏盡早 resume。
-  // 若被擋住：第一下 pointer／touch／key（含全螢幕鈕，不必選選單）先播一段無聲解鎖，再 resume。
-  // 分頁回到前景或視窗聚焦時也 resume（已解鎖過才會成功）。音量仍由遊戲的匯流排設定決定。
+  // 觸控的 pointerdown／touchstart 不會授予播放權限；要在 pointerup／touchend／click 解鎖。
+  // 分頁回到前景或視窗聚焦時也 resume。音量仍由遊戲的匯流排設定決定。
+  var ua = navigator.userAgent || '';
+  var uad = navigator.userAgentData;
+  window.paulMobileWebAudio = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
+    !!(uad && (uad.mobile || uad.platform === 'Android')) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var AC = window.AudioContext || window.webkitAudioContext;
   if (AC) {
     var ctxs = [];
-    var silentDone = false;
+    var resume = function (ctx) {
+      try {
+        if (ctx.state !== 'running' && ctx.state !== 'closed') {
+          var p = ctx.resume();
+          if (p && p.catch) { p.catch(function () {}); }
+        }
+      } catch (e) {}
+    };
     var Wrapped = function (a, b) {
       var c = new AC(a, b);
       ctxs.push(c);
+      c.addEventListener('statechange', function () {
+        if (c.state !== 'running' && c.state !== 'closed') {
+          c.paulNeedsUnlock = true;
+        }
+      });
       // 載入當下先試自動播放（桌面 Chrome 有時允許；手機多半拒絕，留待手勢）。
-      var kick = function () {
-        if (c.state === 'suspended') { c.resume().catch(function () {}); }
-      };
-      kick();
-      setTimeout(kick, 0);
+      resume(c);
+      setTimeout(function () { resume(c); }, 0);
       return c;
     };
     Wrapped.prototype = AC.prototype;
+    Object.setPrototypeOf(Wrapped, AC);
     window.AudioContext = Wrapped;
     if (window.webkitAudioContext) { window.webkitAudioContext = Wrapped; }
     var silentUnlock = function (ctx) {
@@ -214,19 +229,41 @@ html, body { width: 100%; height: 100%; position: fixed; inset: 0; overflow: hid
         gain.gain.value = 0;
         src.connect(gain);
         gain.connect(ctx.destination);
+        src.onended = function () {
+          try { src.disconnect(); gain.disconnect(); } catch (e) {}
+        };
         src.start(0);
-      } catch (e) {}
+        return true;
+      } catch (e) { return false; }
     };
     var unlock = function (fromGesture) {
-      var did = false;
       for (var i = 0; i < ctxs.length; i++) {
         var ctx = ctxs[i];
         if (!ctx || ctx.state === 'closed') { continue; }
-        did = true;
-        if (fromGesture && !silentDone) { silentUnlock(ctx); }
-        if (ctx.state !== 'running') { ctx.resume().catch(function () {}); }
+        if (fromGesture) {
+          resume(ctx);
+          var now = Date.now();
+          if (!ctx.paulUnlocked || ctx.paulNeedsUnlock ||
+              (ctx.state !== 'running' && now - (ctx.paulLastUnlock || 0) > 500)) {
+            if (silentUnlock(ctx)) {
+              ctx.paulUnlocked = true;
+              ctx.paulNeedsUnlock = false;
+              ctx.paulLastUnlock = now;
+            }
+          }
+        } else {
+          resume(ctx);
+        }
       }
-      if (fromGesture && did) { silentDone = true; }
+    };
+    var isActivating = function (e) {
+      if (!e.isTrusted) { return false; }
+      if (e.type === 'pointerdown' || e.type === 'touchstart') {
+        return e.type === 'pointerdown' && e.pointerType === 'mouse';
+      }
+      if (e.type === 'keydown' && e.key === 'Escape') { return false; }
+      if (navigator.userActivation && !navigator.userActivation.isActive) { return false; }
+      return true;
     };
     window.paulAudioState = function () {
       if (!ctxs.length) { return 'none'; }
@@ -234,10 +271,18 @@ html, body { width: 100%; height: 100%; position: fixed; inset: 0; overflow: hid
     };
     window.paulTryAudio = function () { unlock(false); };
     window.paulUnlockAudio = function () { unlock(true); };
-    ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'].forEach(function (t) {
-      window.addEventListener(t, function () { unlock(true); }, true);
+    ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'keydown'].forEach(function (t) {
+      window.addEventListener(t, function (e) {
+        if (isActivating(e)) {
+          unlock(true);
+        } else if (e.isTrusted) {
+          // 仍嘗試恢復，但不把這次觸控開始當作已完成解鎖。
+          unlock(false);
+        }
+      }, { capture: true, passive: true });
     });
     window.addEventListener('focus', function () { unlock(false); });
+    window.addEventListener('pageshow', function () { unlock(false); });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { unlock(false); } });
   }
   window.addEventListener('DOMContentLoaded', function () {
@@ -305,7 +350,7 @@ html, body { width: 100%; height: 100%; position: fixed; inset: 0; overflow: hid
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":66885324,"index.wasm":37686550},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":67500688,"index.wasm":37686550},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 

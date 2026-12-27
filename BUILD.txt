@@ -1,12 +1,12 @@
 Paul JRPG — GitHub Pages release build (COMPRESSED)
 source_repo: paullam943/paul-godot
-source_commit: 740924a7a25a756570af12cfd2c6c29e7b36c4da
+source_commit: 80e92015436748acbb4e18c549f034c5f4993022
 source_branch: main
 export: godot46 --export-release "Web"
 compressed: yes (export-only BGM/amb mono vorbis q:a2; PNG pngquant+lossy 0.72 import EXCEPT assets/art/title FULL-RES lossless; source originals unchanged in paul-godot)
-pck_bytes: 66885324
-note: no source; F4/DBG disabled in release; playable prologue P010-P050 + M1 handoff + staging/prop-collision/cutscene-route fixes (3D drift, facing/walk, P030 escort single-file, Stoner5/6 disperse overlap)
-exported_at_HKT: 2026-12-24 17:22:06
+pck_bytes: 67500688
+note: no source; F4/DBG disabled in release; playable prologue P010-P050 + M1 handoff + staging/prop-collision/cutscene-route fixes (3D drift, facing/walk, P030 escort single-file, Stoner5/6 disperse overlap) + feet-planted breathing idle animations + mobile web audio fix
+exported_at_HKT: 2026-12-27 10:27:45
 debug_path: /paul-godot-play/debug/
 pwa: enabled
 loading: The Apostle Paul title-logo English
